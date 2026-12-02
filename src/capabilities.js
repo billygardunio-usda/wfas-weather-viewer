@@ -22,6 +22,12 @@ const FIRE_DANGER_LAYERS = new Set([
   'wfas:erc0percnew',
 ]);
 
+const FIRE_FORECAST_ALIASES = new Map([
+  ['wfas:BI_Percentile_7Band', 'wfas:BI_Percentiles'],
+  ['wfas:ERC_Percentile_7Band', 'wfas:ERC_Percentiles'],
+  ['wfas:erc0percnew', 'wfas:ERC_Percentiles'],
+]);
+
 function asArray(value) { return value == null ? [] : Array.isArray(value) ? value : [value]; }
 function textValue(value) { return typeof value === 'string' ? value : value?.['#text'] ?? ''; }
 function getTimeDimension(layer) { return asArray(layer?.Dimension).find((dimension) => dimension?.name?.toLowerCase() === 'time'); }
@@ -38,11 +44,13 @@ function parseLayer(layer, parent) {
   const model = SUPPORTED_MODELS.get(modelId);
   if (!model || !localName) return null;
   const timeDimension = getTimeDimension(layer) ?? getTimeDimension(parent);
+  const times = textValue(timeDimension).split(',').map((time) => time.trim()).filter(Boolean);
   const styles = asArray(layer.Style).length ? asArray(layer.Style) : asArray(parent?.Style);
   return {
     id: name, title: textValue(layer.Title) || localName.replaceAll('_', ' '), variable: localName,
     model: modelId, modelLabel: model.label, modelKind: model.kind,
-    times: textValue(timeDimension).split(',').map((time) => time.trim()).filter(Boolean),
+    times,
+    ...(modelId === 'wfas-fire' && times.length ? { timeGranularity: 'day' } : {}),
     defaultTime: timeDimension?.default ?? null,
     styles: styles.map((style) => ({ name: textValue(style.Name), title: textValue(style.Title) || textValue(style.Name), legendUrl: getLegendUrl(style) })),
     extent: parseExtent(layer, parent), projections: asArray(layer.CRS ?? parent?.CRS).map(textValue).filter(Boolean),
@@ -68,7 +76,13 @@ function candidateLayers(rootLayer) {
 
 export function parseCapabilities(document) {
   const root = document.WMS_Capabilities ?? document.WMT_MS_Capabilities;
-  const layers = filterConusLayers(candidateLayers(root?.Capability?.Layer).map(([layer, parent]) => parseLayer(layer, parent)).filter(Boolean));
+  const candidates = filterConusLayers(candidateLayers(root?.Capability?.Layer).map(([layer, parent]) => parseLayer(layer, parent)).filter(Boolean));
+  const forecasts = new Set(candidates.filter((layer) => layer.times.length > 1).map((layer) => layer.id));
+  const layers = candidates.filter((layer) => !forecasts.has(FIRE_FORECAST_ALIASES.get(layer.id))).map((layer) => {
+    if (layer.model !== 'wfas-fire') return layer;
+    const title = layer.title.replaceAll('_', ' ');
+    return { ...layer, title: `${title} (${layer.times.length > 1 ? `${layer.times.length}-day forecast` : layer.times.length ? 'single day' : 'static; no time steps'})` };
+  });
   if (layers.length === 0) throw new Error('WFAS capabilities did not contain any supported weather layers.');
   const advertisedModels = new Set(layers.map((layer) => layer.model));
   return { serviceTitle: textValue(root?.Service?.Title) || 'WFAS GeoServer', layers, models: [...SUPPORTED_MODELS].map(([id, metadata]) => ({ id, ...metadata, available: advertisedModels.has(id) })) };

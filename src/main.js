@@ -15,7 +15,7 @@ import 'ol/ol.css';
 import { CONUS_EXTENT } from './coverage.js';
 import { directFeatureInfoOptions } from './direct-feature-info.js';
 import { assetForTime, createNomadsLayer, formatNomadsValue, updateNomadsLayer } from './nomads-grid.js';
-import { buildSharedTimeline, classifyTimestamp, findNearestFutureIndex, layerHasTime } from './timeline.js';
+import { buildSharedTimeline, classifyTimestamp, findNearestFutureIndex, layerHasTime, resolveLayerTime } from './timeline.js';
 import { WindParticles } from './wind-particles.js';
 import { getWindPresentation, isWindSpeed, WIND_MODES } from './wind-styles.js';
 import './style.css';
@@ -66,7 +66,7 @@ const sourceSelect=$('#source-select'), modelSelect=$('#model-select'), variable
 const layerList=$('#layer-list'), layerCount=$('.count-badge'), connection=$('.connection'), modelTimeStatus=$('#model-time-status');
 const previousButton=$('#previous-time'), playButton=$('#play-time'), nextButton=$('#next-time'), timeSlider=$('#time-slider'), selectedTime=$('#selected-time'), timeKind=$('#time-kind'), timelineSummary=$('#timeline-summary'), nowMarker=$('#now-marker');
 const inspector=$('#inspector'), inspectorLocation=$('#inspector-location'), inspectorTime=$('#inspector-time'), inspectorResults=$('#inspector-results');
-const activeLayers=[]; const timeline={times:[],index:-1,timer:null}; const catalogs=new globalThis.Map(), gridCache=new globalThis.Map(); let catalog;
+const activeLayers=[]; const timeline={times:[],index:-1,timer:null}; const catalogs=new globalThis.Map(), gridCache=new globalThis.Map(); let catalog, selectedCoordinate;
 
 function escapeHtml(value){return String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;');}
 function formatTimestamp(value){return new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'}).format(new Date(value));}
@@ -107,28 +107,43 @@ function renderLayers(){
   layerCount.value=activeLayers.length; if(!activeLayers.length){emptyLayers();return;}
   layerList.innerHTML=activeLayers.map((entry,index)=>{
     const {metadata,layer,userVisible,hasData,windPresentation}=entry; const legend=windPresentation?null:metadata.styles?.find((style)=>style.legendUrl)?.legendUrl;
-    return `<article class="layer-card${hasData===false?' unavailable':''}" data-layer-id="${escapeHtml(metadata.id)}"><div class="layer-heading"><label class="visibility"><input data-action="visibility" type="checkbox" ${userVisible?'checked':''}><span><strong>${escapeHtml(metadata.title)}</strong><small>${metadata.sourceLabel} · ${metadata.modelLabel} · ${metadata.modelKind}${windPresentation?` · ${windPresentation.label}`:''}${hasData===false?' · No data at this time':''}</small></span></label><button class="remove-button" data-action="remove" aria-label="Remove ${escapeHtml(metadata.title)}">&times;</button></div><div class="layer-controls"><label>Opacity <output>${Math.round(layer.getOpacity()*100)}%</output><input data-action="opacity" type="range" min="0" max="100" value="${Math.round(layer.getOpacity()*100)}"></label><div class="order-controls"><button class="icon-button small" data-action="up" ${index===0?'disabled':''}>&uarr;</button><button class="icon-button small" data-action="down" ${index===activeLayers.length-1?'disabled':''}>&darr;</button></div></div>${windLegend(windPresentation)}${legend?`<div class="legend"><span>Legend</span><img src="${escapeHtml(legend)}" alt="Legend for ${escapeHtml(metadata.title)}"></div>`:''}</article>`;
+    const timeStatus=entry.loadError?'Grid unavailable':hasData===false?'No data at this time':entry.loading?'Loading grid…':entry.selectedTime?`${formatTimestamp(entry.selectedTime)} UTC${metadata.timeGranularity==='day'?' · daily product':''}`:'Static · no time dimension';
+    return `<article class="layer-card${hasData===false||entry.loadError?' unavailable':''}" data-layer-id="${escapeHtml(metadata.id)}"><div class="layer-heading"><label class="visibility"><input data-action="visibility" type="checkbox" ${userVisible?'checked':''}><span><strong>${escapeHtml(metadata.title)}</strong><small>${metadata.sourceLabel} · ${metadata.modelLabel} · ${metadata.modelKind}${windPresentation?` · ${windPresentation.label}`:''}</small><small>${escapeHtml(timeStatus)}</small></span></label><button class="remove-button" data-action="remove" aria-label="Remove ${escapeHtml(metadata.title)}">&times;</button></div><div class="layer-controls"><label>Opacity <output>${Math.round(layer.getOpacity()*100)}%</output><input data-action="opacity" type="range" min="0" max="100" value="${Math.round(layer.getOpacity()*100)}"></label><div class="order-controls"><button class="icon-button small" data-action="up" ${index===0?'disabled':''}>&uarr;</button><button class="icon-button small" data-action="down" ${index===activeLayers.length-1?'disabled':''}>&darr;</button></div></div>${windLegend(windPresentation)}${legend?`<div class="legend"><span>Legend</span><img src="${escapeHtml(legend)}" alt="Legend for ${escapeHtml(metadata.title)}"></div>`:''}</article>`;
   }).join('');
 }
 
 function stopPlayback(){if(timeline.timer)clearInterval(timeline.timer);timeline.timer=null;playButton.innerHTML='&#9654;';playButton.ariaLabel='Play timeline';}
 async function loadStaticGrid(entry,timestamp){
-  const asset=assetForTime(entry.metadata,timestamp);if(!asset)return;
+  const asset=assetForTime(entry.metadata,timestamp);if(!asset||entry.loadingAsset===asset||entry.grid&&entry.gridAsset===asset)return;
   const requestId=(entry.requestId??0)+1;entry.requestId=requestId;
+  entry.loading=true;entry.loadError=false;entry.loadingAsset=asset;
   try{
     let grid=gridCache.get(asset);if(!grid){const response=await fetch(asset);if(!response.ok)throw new Error(`HTTP ${response.status}`);grid=await response.json();gridCache.set(asset,grid);}
-    if(entry.requestId!==requestId||assetForTime(entry.metadata,timeline.times[timeline.index])!==asset)return;
-    entry.grid=grid;entry.gridAsset=asset;updateNomadsLayer(entry.layer,entry.metadata,grid);syncParticleGrid();
-  }catch(error){connection.classList.add('error');connection.innerHTML='<span class="status-dot"></span><span>Static grid unavailable</span>';console.error(error);}
+    if(entry.requestId!==requestId||!activeLayers.includes(entry)||assetForTime(entry.metadata,timeline.times[timeline.index])!==asset)return;
+    entry.grid=grid;entry.gridAsset=asset;updateNomadsLayer(entry.layer,entry.metadata,grid);entry.layer.setVisible(entry.userVisible&&entry.hasData);syncParticleGrid();
+  }catch(error){if(entry.requestId===requestId){entry.loadError=true;entry.layer.setVisible(false);connection.classList.add('error');connection.innerHTML='<span class="status-dot"></span><span>Static grid unavailable</span>';}console.error(error);}
+  finally{if(entry.requestId===requestId){entry.loading=false;entry.loadingAsset=null;renderLayers();if(selectedCoordinate)inspectMap(selectedCoordinate);}}
 }
 function selectTime(index){
   if(!timeline.times.length)return; timeline.index=Math.max(0,Math.min(index,timeline.times.length-1)); const timestamp=timeline.times[timeline.index]; timeSlider.value=timeline.index; selectedTime.textContent=`${formatTimestamp(timestamp)} UTC${fireDayLabel(timestamp)}`;
   const kind=classifyTimestamp(timestamp); timeKind.hidden=false;timeKind.textContent=kind;timeKind.className=`time-kind ${kind.toLowerCase()}`;
-  activeLayers.forEach((entry)=>{entry.hasData=layerHasTime(entry.metadata,timestamp);entry.layer.setVisible(entry.userVisible&&entry.hasData);if(entry.hasData&&entry.metadata.source==='wfas'&&entry.metadata.times.length)entry.layer.getSource().updateParams({TIME:timestamp});if(entry.hasData&&entry.metadata.source!=='wfas'){const asset=assetForTime(entry.metadata,timestamp);if(entry.gridAsset!==asset){entry.grid=null;entry.gridAsset=asset;entry.layer.setSource(null);}loadStaticGrid(entry,timestamp);}});syncParticleGrid();renderLayers();
+  previousButton.disabled=timeline.index===0;nextButton.disabled=timeline.index===timeline.times.length-1;
+  activeLayers.forEach((entry)=>{
+    entry.selectedTime=resolveLayerTime(entry.metadata,timestamp);entry.hasData=layerHasTime(entry.metadata,timestamp);
+    if(entry.metadata.source==='wfas'){
+      entry.layer.setVisible(entry.userVisible&&entry.hasData);
+      if(entry.hasData&&entry.selectedTime)entry.layer.getSource().updateParams({TIME:entry.selectedTime});
+    }else{
+      const asset=entry.hasData?assetForTime(entry.metadata,timestamp):null;
+      if(entry.gridAsset!==asset){entry.requestId=(entry.requestId??0)+1;entry.loading=false;entry.loadingAsset=null;entry.loadError=false;entry.grid=null;entry.gridAsset=asset;entry.layer.setSource(null);}
+      entry.layer.setVisible(entry.userVisible&&entry.hasData&&Boolean(entry.grid));
+      if(entry.hasData)loadStaticGrid(entry,timestamp);
+    }
+  });syncParticleGrid();renderLayers();if(selectedCoordinate)inspectMap(selectedCoordinate);
 }
 function rebuildTimeline({preferFuture=false,preferTimestamp=null}={}){
   const previous=timeline.times[timeline.index];timeline.times=buildSharedTimeline(activeLayers.map((entry)=>entry.metadata));const exact=timeline.times.indexOf(previous),preferred=timeline.times.findIndex((time)=>new Date(time).valueOf()===new Date(preferTimestamp).valueOf());timeline.index=preferred>=0?preferred:exact>=0?exact:timeline.times.length-1;const future=findNearestFutureIndex(timeline.times);if(preferred<0&&preferFuture&&future>=0)timeline.index=future;
-  const enabled=timeline.times.length>0;[timeSlider,previousButton,playButton,nextButton].forEach((control)=>control.disabled=!enabled);timeSlider.max=Math.max(0,timeline.times.length-1);
+  const enabled=timeline.times.length>0;[timeSlider,previousButton,playButton,nextButton].forEach((control)=>control.disabled=!enabled);playButton.disabled=timeline.times.length<2;timeSlider.max=Math.max(0,timeline.times.length-1);
   nowMarker.hidden=!(future>=0&&timeline.times.length>1);if(!nowMarker.hidden)nowMarker.style.left=`${future/(timeline.times.length-1)*100}%`;
   const observations=activeLayers.filter((entry)=>entry.metadata.modelKind==='Observation').length, forecasts=activeLayers.filter((entry)=>entry.metadata.modelKind==='Forecast').length;
   timelineSummary.textContent=enabled?`${timeline.times.length.toLocaleString()} times · ${observations} observation · ${forecasts} forecast`:'Add a time-enabled layer';
@@ -144,15 +159,17 @@ function addWeatherLayer(metadata,windMode='shaded'){
   activeLayers.unshift({metadata,layer,userVisible:true,hasData:true,windPresentation:presentation});map.addLayer(layer);syncOrder();rebuildTimeline({preferFuture:metadata.modelKind==='Forecast',preferTimestamp:metadata.defaultTime});
 }
 
-function closeInspector(){inspector.hidden=true;selectionSource.clear();}
+function closeInspector(){selectedCoordinate=null;inspector.hidden=true;selectionSource.clear();}
 function inspectMap(coordinate){
+  selectedCoordinate=coordinate;
   const timestamp=timeline.times[timeline.index], visible=activeLayers.filter((entry)=>entry.userVisible&&entry.hasData), [lon,lat]=toLonLat(coordinate);selectionSource.clear();selectionSource.addFeature(new Feature(new Point(coordinate)));inspector.hidden=false;inspectorLocation.textContent=`${lat.toFixed(4)}°, ${lon.toFixed(4)}°`;inspectorTime.textContent=timestamp?`${formatTimestamp(timestamp)} UTC`:'No timestamp selected';
   if(!visible.length){inspectorResults.innerHTML='<p class="inspection-message">No visible weather layers to inspect.</p>';return;}
   inspectorResults.innerHTML=visible.map((entry)=>{
     const title=`${entry.metadata.modelLabel} · ${entry.metadata.title}`;
-    if(entry.metadata.source!=='wfas')return `<article class="inspection-result"><strong>${escapeHtml(title)}</strong><span class="value">${escapeHtml(entry.grid?formatNomadsValue(entry.metadata,entry.grid,lon,lat):'Loading…')}</span></article>`;
+    const layerTime=entry.selectedTime?`<small>${escapeHtml(formatTimestamp(entry.selectedTime))} UTC${entry.metadata.timeGranularity==='day'?' · daily product':''}</small>`:'';
+    if(entry.metadata.source!=='wfas')return `<article class="inspection-result"><strong>${escapeHtml(title)}</strong>${layerTime}<span class="value">${escapeHtml(entry.loadError?'Grid unavailable':entry.grid?formatNomadsValue(entry.metadata,entry.grid,lon,lat):'Loading…')}</span></article>`;
     const url=entry.layer.getSource().getFeatureInfoUrl(coordinate,map.getView().getResolution(),map.getView().getProjection(),directFeatureInfoOptions(entry.metadata.id));
-    return `<article class="inspection-result"><strong>${escapeHtml(title)}</strong><a class="value-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Open WFAS value ↗</a></article>`;
+    return `<article class="inspection-result"><strong>${escapeHtml(title)}</strong>${layerTime}<a class="value-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Open WFAS value ↗</a></article>`;
   }).join('');
 }
 
