@@ -16,8 +16,9 @@ The original WFAS interface remains at the site root.
 - Provides shaded wind speed, direction arrows, and isotachs in mph.
 - Uses one shared timeline with Past/Forecast and Now indicators.
 - Creates direct WFAS value links for every visible layer when the map is clicked.
-- Selects between WFAS gridded products and reduced NOMADS GFS, HRRR, RAP,
-  and NAM CONUS Nest grids.
+- Selects between WFAS gridded products and eight reduced NOMADS products: GFS,
+  HRRR, RAP, NAM CONUS 12 km, NAM North America 32 km, NAM CONUS Nest 3 km,
+  and HiResW ARW/FV3 CONUS 5 km.
 - Offers temperature, relative humidity, wind, gust, precipitation, cloud cover,
   and CAPE when advertised by each NOMADS model.
 - Animates NOMADS 10 m U/V winds with browser-rendered particles.
@@ -107,7 +108,7 @@ npm run preview
 
 The Pages workflow tests and builds the site on pushes to `main`. It also runs daily
 to refresh GeoServer model availability, retained timestamps, and a constrained
-NOMADS GFS dataset.
+NOMADS datasets.
 
 ## Map Values
 
@@ -130,8 +131,12 @@ approved server-side service.
 
 ## NOMADS processing
 
-The deployment workflow requests recent GFS, HRRR, RAP, and NAM CONUS Nest cycles
-through their NOMADS GRIB filters. It limits downloads to CONUS and selected surface
+The deployment workflow requests recent GFS, HRRR, RAP, NAM CONUS 12 km,
+NAM North America 32 km, NAM CONUS Nest 3 km, and HiResW ARW/FV3 CONUS 5 km cycles
+through their NOMADS GRIB filters. NAM products run every six hours and the
+CONUS HiResW products every twelve hours (00/12 UTC). Alaska, Hawaii, Guam,
+and Puerto Rico regional grids are not included because this viewer uses CONUS
+coverage. It limits downloads to CONUS and selected surface
 fire-weather attributes: 2 m temperature and relative humidity, 10 m U/V wind,
 surface gust, accumulated precipitation, total cloud cover, and surface CAPE.
 Only fields returned by a model are shown. The build reduces these fields to a
@@ -139,9 +144,13 @@ one-degree browser grid and publishes static JSON assets. This keeps GitHub Page
 independent of runtime NOMADS CORS behavior and avoids shipping full GRIB2 files to
 browsers.
 
-The workflow caches the last successful NOMADS dataset. If a refresh is temporarily
-unavailable, Pages can continue deploying the cached data; the source timestamps
-remain visible through the shared timeline. Rapid-refresh products retain all valid
+The workflow caches the last successful dataset for each NOMADS model. If one
+model's refresh is temporarily unavailable, its cached layers and assets are
+retained even when other models refresh successfully. The model's time status
+shows **Cached data**, and the original source timestamps remain visible through
+the shared timeline. Configured models without either fresh or complete cached
+data remain listed as disabled **not available** options; adding support does not
+guarantee upstream availability. Rapid-refresh products retain all valid
 forecast hours published at build time rather than failing the whole model when a
 later forecast file is not yet available.
 

@@ -83,7 +83,7 @@ function updateModelStatus(modelId){
   const times=raw.map((time)=>new Date(time)).filter((time)=>!Number.isNaN(time.valueOf())).sort((a,b)=>a-b);
   if(!model?.available||!times.length){modelTimeStatus.textContent=model?.available?'No time dimension advertised':'Model is not currently advertised';return;}
   const future=times.filter((time)=>time>new Date()).length;
-  modelTimeStatus.textContent=`${formatDate(times[0])} – ${formatDate(times.at(-1))} UTC${future?` · ${future.toLocaleString()} future times`:' · historical only'}`;
+  modelTimeStatus.textContent=`${model.cached?'Cached data · ':''}${formatDate(times[0])} – ${formatDate(times.at(-1))} UTC${future?` · ${future.toLocaleString()} future times`:' · historical only'}`;
 }
 function renderModels(){
   catalog=catalogs.get(sourceSelect.value);const available=catalog?.models.filter((model)=>model.available)??[];

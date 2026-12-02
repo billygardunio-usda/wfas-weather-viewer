@@ -45,6 +45,24 @@ MODELS = [
         "directory": lambda cycle: f"/rap.{cycle:%Y%m%d}",
     },
     {
+        "id": "nomads-nam",
+        "label": "NAM CONUS 12 km",
+        "filter": "filter_nam.pl",
+        "cycleHours": 6,
+        "forecastHours": range(0, 25, 3),
+        "file": lambda cycle, hour: f"nam.t{cycle:%H}z.awphys{hour:02d}.tm00.grib2",
+        "directory": lambda cycle: f"/nam.{cycle:%Y%m%d}",
+    },
+    {
+        "id": "nomads-nam-na",
+        "label": "NAM North America 32 km",
+        "filter": "filter_nam_na.pl",
+        "cycleHours": 6,
+        "forecastHours": range(0, 25, 3),
+        "file": lambda cycle, hour: f"nam.t{cycle:%H}z.awip32{hour:02d}.tm00.grib2",
+        "directory": lambda cycle: f"/nam.{cycle:%Y%m%d}",
+    },
+    {
         "id": "nomads-nam-nest",
         "label": "NAM CONUS Nest 3 km",
         "filter": "filter_nam_conusnest.pl",
@@ -52,6 +70,24 @@ MODELS = [
         "forecastHours": range(0, 25, 3),
         "file": lambda cycle, hour: f"nam.t{cycle:%H}z.conusnest.hiresf{hour:02d}.tm00.grib2",
         "directory": lambda cycle: f"/nam.{cycle:%Y%m%d}",
+    },
+    {
+        "id": "nomads-hiresw-arw",
+        "label": "HiResW ARW CONUS 5 km",
+        "filter": "filter_hiresconus.pl",
+        "cycleHours": 12,
+        "forecastHours": range(0, 25, 3),
+        "file": lambda cycle, hour: f"hiresw.t{cycle:%H}z.arw_5km.f{hour:02d}.conus.grib2",
+        "directory": lambda cycle: f"/hiresw.{cycle:%Y%m%d}",
+    },
+    {
+        "id": "nomads-hiresw-fv3",
+        "label": "HiResW FV3 CONUS 5 km",
+        "filter": "filter_hiresconus.pl",
+        "cycleHours": 12,
+        "forecastHours": range(0, 25, 3),
+        "file": lambda cycle, hour: f"hiresw.t{cycle:%H}z.fv3_5km.f{hour:02d}.conus.grib2",
+        "directory": lambda cycle: f"/hiresw.{cycle:%Y%m%d}",
     },
 ]
 
@@ -239,11 +275,13 @@ def sync_model(model, now):
                 "resolution": 1,
                 "fields": read_grib(grib_path),
             }
-            (OUTPUT_DIRECTORY / asset_name).write_text(json.dumps(payload, separators=(",", ":")) + "\n")
             assets[timestamp] = f"./nomads/{asset_name}"
             payloads.append(payload)
-            print(f"Wrote {asset_name}")
     fields = available_fields(payloads)
+    for asset, payload in zip(assets.values(), payloads):
+        asset_name = Path(asset).name
+        (OUTPUT_DIRECTORY / asset_name).write_text(json.dumps(payload, separators=(",", ":")) + "\n")
+        print(f"Wrote {asset_name}")
     return {
         "model": {"id": model["id"], "label": model["label"], "kind": "Forecast", "available": True},
         "layers": layer_catalog(model, assets, fields),
@@ -251,16 +289,37 @@ def sync_model(model, now):
     }
 
 
+def cached_model(model, catalog, error):
+    layers = [layer for layer in catalog.get("layers", []) if layer["model"] == model["id"]]
+    assets = {Path(asset).name for layer in layers for asset in layer["assets"].values()}
+    available = bool(layers and assets) and all((OUTPUT_DIRECTORY / asset).is_file() for asset in assets)
+    if available:
+        print(f"Retaining cached {model['label']} data after refresh failure: {error}")
+    else:
+        print(f"No complete cached dataset for {model['label']}: {error}")
+    return {
+        "model": {
+            "id": model["id"], "label": model["label"], "kind": "Forecast",
+            "available": available, "cached": available, "error": str(error),
+        },
+        "layers": layers if available else [],
+        "assets": assets if available else set(),
+    }
+
+
 def main():
     now = datetime.now(timezone.utc)
     OUTPUT_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    catalog_path = OUTPUT_DIRECTORY / "catalog.json"
+    previous_catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else {}
     results = []
     for model in MODELS:
         try:
             results.append(sync_model(model, now))
         except Exception as error:
             print(f"Skipping {model['label']}: {error}")
-    if not results:
+            results.append(cached_model(model, previous_catalog, error))
+    if not any(result["model"]["available"] for result in results):
         raise RuntimeError("No NOMADS model could be synchronized.")
     catalog = {
         "source": {"id": "nomads", "label": "NOMADS"},
@@ -268,12 +327,13 @@ def main():
         "models": [result["model"] for result in results],
         "layers": [layer for result in results for layer in result["layers"]],
     }
-    (OUTPUT_DIRECTORY / "catalog.json").write_text(json.dumps(catalog, separators=(",", ":")) + "\n")
+    catalog_path.write_text(json.dumps(catalog, separators=(",", ":")) + "\n")
     retained_assets = {asset for result in results for asset in result["assets"]}
     for old_asset in OUTPUT_DIRECTORY.glob("*.json"):
         if old_asset.name != "catalog.json" and old_asset.name not in retained_assets:
             old_asset.unlink()
-    print(f"Synced {len(catalog['layers'])} layers across {len(results)} NOMADS models.")
+    available_count = sum(result["model"]["available"] for result in results)
+    print(f"Published {len(catalog['layers'])} layers across {available_count} available NOMADS models ({len(results)} configured).")
 
 
 if __name__ == "__main__":
