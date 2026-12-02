@@ -107,7 +107,7 @@ npm run preview
 2. Push to `main` or run **Actions > Deploy GitHub Pages**.
 
 The Pages workflow tests and builds the site on pushes to `main`. It also runs daily
-to refresh GeoServer model availability, retained timestamps, and a constrained
+to refresh GeoServer model availability, retained timestamps, and constrained
 NOMADS datasets.
 
 ## Map Values
@@ -143,6 +143,12 @@ Only fields returned by a model are shown. The build reduces these fields to a
 one-degree browser grid and publishes static JSON assets. This keeps GitHub Pages
 independent of runtime NOMADS CORS behavior and avoids shipping full GRIB2 files to
 browsers.
+
+If a NAM or HiResW GRIB filter fails, the workflow uses that product's NOMADS
+`.idx` inventory and HTTP byte ranges to fetch only the selected surface fields
+from its published GRIB file. These fallback fields cover the source domain and
+are cropped to CONUS during reduction. Servers that ignore byte ranges are
+rejected rather than downloading a full forecast file.
 
 The workflow caches the last successful dataset for each NOMADS model. If one
 model's refresh is temporarily unavailable, its cached layers and assets are

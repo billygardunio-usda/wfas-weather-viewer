@@ -2,6 +2,7 @@
 import json
 import math
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -48,6 +49,7 @@ MODELS = [
         "id": "nomads-nam",
         "label": "NAM CONUS 12 km",
         "filter": "filter_nam.pl",
+        "product": "nam",
         "cycleHours": 6,
         "forecastHours": range(0, 25, 3),
         "file": lambda cycle, hour: f"nam.t{cycle:%H}z.awphys{hour:02d}.tm00.grib2",
@@ -57,6 +59,7 @@ MODELS = [
         "id": "nomads-nam-na",
         "label": "NAM North America 32 km",
         "filter": "filter_nam_na.pl",
+        "product": "nam",
         "cycleHours": 6,
         "forecastHours": range(0, 25, 3),
         "file": lambda cycle, hour: f"nam.t{cycle:%H}z.awip32{hour:02d}.tm00.grib2",
@@ -66,6 +69,7 @@ MODELS = [
         "id": "nomads-nam-nest",
         "label": "NAM CONUS Nest 3 km",
         "filter": "filter_nam_conusnest.pl",
+        "product": "nam",
         "cycleHours": 6,
         "forecastHours": range(0, 25, 3),
         "file": lambda cycle, hour: f"nam.t{cycle:%H}z.conusnest.hiresf{hour:02d}.tm00.grib2",
@@ -75,6 +79,7 @@ MODELS = [
         "id": "nomads-hiresw-arw",
         "label": "HiResW ARW CONUS 5 km",
         "filter": "filter_hiresconus.pl",
+        "product": "hiresw",
         "cycleHours": 12,
         "forecastHours": range(0, 25, 3),
         "file": lambda cycle, hour: f"hiresw.t{cycle:%H}z.arw_5km.f{hour:02d}.conus.grib2",
@@ -84,6 +89,7 @@ MODELS = [
         "id": "nomads-hiresw-fv3",
         "label": "HiResW FV3 CONUS 5 km",
         "filter": "filter_hiresconus.pl",
+        "product": "hiresw",
         "cycleHours": 12,
         "forecastHours": range(0, 25, 3),
         "file": lambda cycle, hour: f"hiresw.t{cycle:%H}z.fv3_5km.f{hour:02d}.conus.grib2",
@@ -159,6 +165,66 @@ def download(url, destination):
         raise RuntimeError("NOMADS response did not contain GRIB2 data.")
 
 
+def selected_grib_ranges(index):
+    entries = []
+    levels = {
+        "UGRD": "10 m above ground", "VGRD": "10 m above ground",
+        "TMP": "2 m above ground", "RH": "2 m above ground",
+        "GUST": "surface", "APCP": "surface", "CAPE": "surface",
+        "TCDC": "entire atmosphere",
+    }
+    for line in index.splitlines():
+        parts = line.split(":")
+        if len(parts) < 6:
+            raise RuntimeError("NOMADS returned an invalid GRIB index.")
+        expected_level = levels.get(parts[3])
+        selected = expected_level is not None and (
+            parts[4] == expected_level or
+            (parts[3] == "TCDC" and parts[4].startswith("entire atmosphere "))
+        )
+        entries.append((int(parts[1]), selected))
+    ranges = [
+        (offset, entries[position + 1][0] - 1 if position + 1 < len(entries) else None)
+        for position, (offset, selected) in enumerate(entries)
+        if selected
+    ]
+    if not ranges:
+        raise RuntimeError("NOMADS GRIB index has no supported surface fields.")
+    return ranges
+
+
+def download_indexed_grib(model, cycle, forecast_hour, destination):
+    directory = model["directory"](cycle)
+    filename = model["file"](cycle, forecast_hour)
+    url = f"https://nomads.ncep.noaa.gov/pub/data/nccf/com/{model['product']}/prod{directory}/{filename}"
+    headers = {"User-Agent": "wfas-weather-viewer/0.1"}
+    request = urllib.request.Request(f"{url}.idx", headers=headers)
+    with urllib.request.urlopen(request, timeout=90) as response:
+        ranges = selected_grib_ranges(response.read().decode("utf-8"))
+    with destination.open("wb") as stream:
+        for start, end in ranges:
+            byte_range = f"{start}-{end if end is not None else ''}"
+            request = urllib.request.Request(url, headers={**headers, "Range": f"bytes={byte_range}"})
+            with urllib.request.urlopen(request, timeout=90) as response:
+                content_range = response.headers.get("content-range", "")
+                if response.status != 206 or not content_range.startswith(f"bytes {start}-"):
+                    raise RuntimeError("NOMADS did not honor the GRIB byte-range request.")
+                content = response.read()
+                if not content.startswith(b"GRIB") or (end is not None and len(content) != end - start + 1):
+                    raise RuntimeError("NOMADS returned an incomplete GRIB byte range.")
+                stream.write(content)
+
+
+def download_forecast(model, cycle, forecast_hour, destination):
+    try:
+        download(filtered_url(model, cycle, forecast_hour), destination)
+    except (urllib.error.HTTPError, RuntimeError) as error:
+        if "product" not in model:
+            raise
+        print(f"{model['label']} filter failed ({error}); trying indexed NOMADS GRIB fields.")
+        download_indexed_grib(model, cycle, forecast_hour, destination)
+
+
 def normalized_longitude(value):
     return value - 360 if value > 180 else value
 
@@ -206,7 +272,7 @@ def find_cycle(model, now):
         probe = Path(temporary_directory) / "probe.grib2"
         for cycle in candidate_cycles(now, model["cycleHours"]):
             try:
-                download(filtered_url(model, cycle, 0), probe)
+                download_forecast(model, cycle, 0, probe)
                 return cycle
             except Exception as error:
                 print(f"{model['label']} cycle {cycle:%Y-%m-%d %HZ} unavailable: {error}")
@@ -255,7 +321,7 @@ def sync_model(model, now):
         for forecast_hour in model["forecastHours"]:
             grib_path = temporary_path / f"{model['id']}-f{forecast_hour:03d}.grib2"
             try:
-                download(filtered_url(model, cycle, forecast_hour), grib_path)
+                download_forecast(model, cycle, forecast_hour, grib_path)
             except Exception as error:
                 if payloads:
                     print(f"Stopping {model['label']} at forecast hour {forecast_hour}: {error}")
