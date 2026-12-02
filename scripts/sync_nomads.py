@@ -45,6 +45,24 @@ MODELS = [
         "directory": lambda cycle: f"/rap.{cycle:%Y%m%d}",
     },
     {
+        "id": "nomads-rap32",
+        "label": "RAP North America 32 km",
+        "filter": "filter_rap32.pl",
+        "cycleHours": 1,
+        "forecastHours": range(0, 19, 3),
+        "file": lambda cycle, hour: f"rap.t{cycle:%H}z.awip32f{hour:02d}.grib2",
+        "directory": lambda cycle: f"/rap.{cycle:%Y%m%d}",
+    },
+    {
+        "id": "nomads-rrfs",
+        "label": "RRFS CONUS 3 km",
+        "product": "rrfs",
+        "cycleHours": 6,
+        "forecastHours": range(0, 25, 3),
+        "file": lambda cycle, hour: f"rrfs.t{cycle:%H}z.2dfld.3km.f{hour:03d}.conus.grib2",
+        "directory": lambda cycle: f"/rrfs.{cycle:%Y%m%d}/{cycle:%H}",
+    },
+    {
         "id": "nomads-nam-nest",
         "label": "NAM CONUS Nest 3 km",
         "filter": "filter_nam_conusnest.pl",
@@ -52,6 +70,16 @@ MODELS = [
         "forecastHours": range(0, 25, 3),
         "file": lambda cycle, hour: f"nam.t{cycle:%H}z.conusnest.hiresf{hour:02d}.tm00.grib2",
         "directory": lambda cycle: f"/nam.{cycle:%Y%m%d}",
+    },
+    {
+        "id": "nomads-rtma",
+        "label": "RTMA CONUS 2.5 km",
+        "product": "rtma",
+        "kind": "Observation",
+        "cycleHours": 1,
+        "forecastHours": [0],
+        "file": lambda cycle, hour: f"rtma2p5.t{cycle:%H}z.2dvaranl_ndfd.grb2_wexp",
+        "directory": lambda cycle: f"/rtma2p5.{cycle:%Y%m%d}",
     },
 ]
 
@@ -123,6 +151,63 @@ def download(url, destination):
         raise RuntimeError("NOMADS response did not contain GRIB2 data.")
 
 
+def selected_grib_ranges(index):
+    entries = []
+    levels = {
+        "UGRD": {"10 m above ground"}, "VGRD": {"10 m above ground"},
+        "TMP": {"2 m above ground"}, "RH": {"2 m above ground"},
+        "GUST": {"surface", "10 m above ground"}, "APCP": {"surface"}, "CAPE": {"surface"},
+        "TCDC": {"entire atmosphere", "surface"},
+    }
+    for line in index.splitlines():
+        parts = line.split(":")
+        if len(parts) < 6:
+            raise RuntimeError("NOMADS returned an invalid GRIB index.")
+        expected_levels = levels.get(parts[3])
+        selected = expected_levels is not None and (
+            parts[4] in expected_levels or
+            (parts[3] == "TCDC" and parts[4].startswith("entire atmosphere "))
+        )
+        entries.append((int(parts[1]), selected))
+    ranges = [
+        (offset, entries[position + 1][0] - 1 if position + 1 < len(entries) else None)
+        for position, (offset, selected) in enumerate(entries)
+        if selected
+    ]
+    if not ranges:
+        raise RuntimeError("NOMADS GRIB index has no supported surface fields.")
+    return ranges
+
+
+def download_indexed_grib(model, cycle, forecast_hour, destination):
+    directory = model["directory"](cycle)
+    filename = model["file"](cycle, forecast_hour)
+    url = f"https://nomads.ncep.noaa.gov/pub/data/nccf/com/{model['product']}/prod{directory}/{filename}"
+    headers = {"User-Agent": "wfas-weather-viewer/0.1"}
+    request = urllib.request.Request(f"{url}.idx", headers=headers)
+    with urllib.request.urlopen(request, timeout=90) as response:
+        ranges = selected_grib_ranges(response.read().decode("utf-8"))
+    with destination.open("wb") as stream:
+        for start, end in ranges:
+            byte_range = f"{start}-{end if end is not None else ''}"
+            request = urllib.request.Request(url, headers={**headers, "Range": f"bytes={byte_range}"})
+            with urllib.request.urlopen(request, timeout=90) as response:
+                content_range = response.headers.get("content-range", "")
+                if response.status != 206 or not content_range.startswith(f"bytes {start}-"):
+                    raise RuntimeError("NOMADS did not honor the GRIB byte-range request.")
+                content = response.read()
+                if not content.startswith(b"GRIB") or (end is not None and len(content) != end - start + 1):
+                    raise RuntimeError("NOMADS returned an incomplete GRIB byte range.")
+                stream.write(content)
+
+
+def download_forecast(model, cycle, forecast_hour, destination):
+    if "filter" in model:
+        download(filtered_url(model, cycle, forecast_hour), destination)
+    else:
+        download_indexed_grib(model, cycle, forecast_hour, destination)
+
+
 def normalized_longitude(value):
     return value - 360 if value > 180 else value
 
@@ -170,7 +255,7 @@ def find_cycle(model, now):
         probe = Path(temporary_directory) / "probe.grib2"
         for cycle in candidate_cycles(now, model["cycleHours"]):
             try:
-                download(filtered_url(model, cycle, 0), probe)
+                download_forecast(model, cycle, 0, probe)
                 return cycle
             except Exception as error:
                 print(f"{model['label']} cycle {cycle:%Y-%m-%d %HZ} unavailable: {error}")
@@ -190,7 +275,7 @@ def layer_catalog(model, assets, fields):
         "source": "nomads",
         "model": model["id"],
         "modelLabel": model["label"],
-        "modelKind": "Forecast",
+        "modelKind": model.get("kind", "Forecast"),
         "times": list(assets),
         "assets": assets,
         "extent": list(BOUNDS),
@@ -219,7 +304,7 @@ def sync_model(model, now):
         for forecast_hour in model["forecastHours"]:
             grib_path = temporary_path / f"{model['id']}-f{forecast_hour:03d}.grib2"
             try:
-                download(filtered_url(model, cycle, forecast_hour), grib_path)
+                download_forecast(model, cycle, forecast_hour, grib_path)
             except Exception as error:
                 if payloads:
                     print(f"Stopping {model['label']} at forecast hour {forecast_hour}: {error}")
@@ -239,28 +324,51 @@ def sync_model(model, now):
                 "resolution": 1,
                 "fields": read_grib(grib_path),
             }
-            (OUTPUT_DIRECTORY / asset_name).write_text(json.dumps(payload, separators=(",", ":")) + "\n")
             assets[timestamp] = f"./nomads/{asset_name}"
             payloads.append(payload)
-            print(f"Wrote {asset_name}")
     fields = available_fields(payloads)
+    for asset, payload in zip(assets.values(), payloads):
+        asset_name = Path(asset).name
+        (OUTPUT_DIRECTORY / asset_name).write_text(json.dumps(payload, separators=(",", ":")) + "\n")
+        print(f"Wrote {asset_name}")
     return {
-        "model": {"id": model["id"], "label": model["label"], "kind": "Forecast", "available": True},
+        "model": {"id": model["id"], "label": model["label"], "kind": model.get("kind", "Forecast"), "available": True},
         "layers": layer_catalog(model, assets, fields),
         "assets": {Path(asset).name for asset in assets.values()},
+    }
+
+
+def cached_model(model, catalog, error):
+    layers = [layer for layer in catalog.get("layers", []) if layer["model"] == model["id"]]
+    assets = {Path(asset).name for layer in layers for asset in layer["assets"].values()}
+    available = bool(layers and assets) and all((OUTPUT_DIRECTORY / asset).is_file() for asset in assets)
+    if available:
+        print(f"Retaining cached {model['label']} data after refresh failure: {error}")
+    else:
+        print(f"No complete cached dataset for {model['label']}: {error}")
+    return {
+        "model": {
+            "id": model["id"], "label": model["label"], "kind": model.get("kind", "Forecast"),
+            "available": available, "cached": available, "error": str(error),
+        },
+        "layers": layers if available else [],
+        "assets": assets if available else set(),
     }
 
 
 def main():
     now = datetime.now(timezone.utc)
     OUTPUT_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    catalog_path = OUTPUT_DIRECTORY / "catalog.json"
+    previous_catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else {}
     results = []
     for model in MODELS:
         try:
             results.append(sync_model(model, now))
         except Exception as error:
             print(f"Skipping {model['label']}: {error}")
-    if not results:
+            results.append(cached_model(model, previous_catalog, error))
+    if not any(result["model"]["available"] for result in results):
         raise RuntimeError("No NOMADS model could be synchronized.")
     catalog = {
         "source": {"id": "nomads", "label": "NOMADS"},
@@ -268,12 +376,13 @@ def main():
         "models": [result["model"] for result in results],
         "layers": [layer for result in results for layer in result["layers"]],
     }
-    (OUTPUT_DIRECTORY / "catalog.json").write_text(json.dumps(catalog, separators=(",", ":")) + "\n")
+    catalog_path.write_text(json.dumps(catalog, separators=(",", ":")) + "\n")
     retained_assets = {asset for result in results for asset in result["assets"]}
     for old_asset in OUTPUT_DIRECTORY.glob("*.json"):
         if old_asset.name != "catalog.json" and old_asset.name not in retained_assets:
             old_asset.unlink()
-    print(f"Synced {len(catalog['layers'])} layers across {len(results)} NOMADS models.")
+    available_count = sum(result["model"]["available"] for result in results)
+    print(f"Published {len(catalog['layers'])} layers across {available_count} available NOMADS models ({len(results)} configured).")
 
 
 if __name__ == "__main__":
