@@ -36,9 +36,8 @@ class NomadsSyncTests(unittest.TestCase):
         expected = {
             "nomads-hrrr": ("filter_hrrr_2d.pl", "hrrr.t12z.wrfsfcf03.grib2", "/hrrr.20261103/conus"),
             "nomads-rap": ("filter_rap.pl", "rap.t12z.awp130pgrbf03.grib2", "/rap.20261103"),
-            "nomads-rap32": ("filter_rap32.pl", "rap.t12z.awp236pgrbf03.grib2", "/rap.20261103"),
+            "nomads-rap32": ("filter_rap32.pl", "rap.t12z.awip32f03.grib2", "/rap.20261103"),
             "nomads-nam-nest": ("filter_nam_conusnest.pl", "nam.t12z.conusnest.hiresf03.tm00.grib2", "/nam.20261103"),
-            "nomads-rtma": ("filter_rtma2p5.pl", "rtma2p5.t12z.2dvaranl_ndfd.grb2_wexp", "/rtma2p5.20261103"),
         }
         for model in [model for model in MODELS[1:] if "filter" in model]:
             with self.subTest(model=model["id"]):
@@ -55,7 +54,7 @@ class NomadsSyncTests(unittest.TestCase):
             for field, definition in FIELD_DEFINITIONS.items()
         }
         added_models = [model for model in MODELS if model["id"] in {
-            "nomads-rap32", "nomads-rrfs", "nomads-rtma", "nomads-urma",
+            "nomads-rap32", "nomads-rrfs", "nomads-rtma",
         }]
         with tempfile.TemporaryDirectory() as directory, \
                 patch("scripts.sync_nomads.OUTPUT_DIRECTORY", Path(directory)), \
@@ -89,8 +88,9 @@ class NomadsSyncTests(unittest.TestCase):
             "3:200:d=2026110312:UGRD:10 m above ground:anl:",
             "4:300:d=2026110312:RH:850 mb:anl:",
             "5:400:d=2026110312:TCDC:entire atmosphere (considered as a single layer):anl:",
+            "6:500:d=2026110312:GUST:10 m above ground:anl:",
         ])
-        self.assertEqual(selected_grib_ranges(index), [(100, 199), (200, 299), (400, None)])
+        self.assertEqual(selected_grib_ranges(index), [(100, 199), (200, 299), (400, 499), (500, None)])
 
     def test_invalid_or_irrelevant_index_is_rejected(self):
         for index in ["<html>Not found</html>", "1:0:d=2026110312:TMP:500 mb:anl:", ""]:
@@ -120,7 +120,7 @@ class NomadsSyncTests(unittest.TestCase):
             responses.append(context)
         for model_id, suffix in {
             "nomads-rrfs": "rrfs/prod/rrfs.20261103/12/rrfs.t12z.2dfld.3km.f003.conus.grib2.idx",
-            "nomads-urma": "urma/prod/urma2p5.20261103/urma2p5.t12z.2dvaranl_ndfd.grb2_wexp.idx",
+            "nomads-rtma": "rtma/prod/rtma2p5.20261103/rtma2p5.t12z.2dvaranl_ndfd.grb2_wexp.idx",
         }.items():
             model = next(model for model in MODELS if model["id"] == model_id)
             with self.subTest(model=model_id), tempfile.TemporaryDirectory() as directory, \

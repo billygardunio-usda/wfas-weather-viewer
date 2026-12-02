@@ -16,9 +16,9 @@ The original WFAS interface remains at the site root.
 - Provides shaded wind speed, direction arrows, and isotachs in mph.
 - Uses one shared timeline with Past/Forecast and Now indicators.
 - Creates direct WFAS value links for every visible layer when the map is clicked.
-- Selects between WFAS gridded products and eight reduced NOMADS products: GFS,
-  HRRR, RAP, NAM CONUS 12 km, NAM North America 32 km, NAM CONUS Nest 3 km,
-  and HiResW ARW/FV3 CONUS 5 km.
+- Selects between WFAS gridded products and reduced NOMADS GFS, HRRR, RAP 13 km,
+  RAP North America 32 km, RRFS CONUS 3 km, and RTMA CONUS 2.5 km products,
+  plus the legacy NAM CONUS Nest entry when available.
 - Offers temperature, relative humidity, wind, gust, precipitation, cloud cover,
   and CAPE when advertised by each NOMADS model.
 - Animates NOMADS 10 m U/V winds with browser-rendered particles.
@@ -131,12 +131,15 @@ approved server-side service.
 
 ## NOMADS processing
 
-The deployment workflow requests recent GFS, HRRR, RAP, NAM CONUS 12 km,
-NAM North America 32 km, NAM CONUS Nest 3 km, and HiResW ARW/FV3 CONUS 5 km cycles
-through their NOMADS GRIB filters. NAM products run every six hours and the
-CONUS HiResW products every twelve hours (00/12 UTC). Alaska, Hawaii, Guam,
-and Puerto Rico regional grids are not included because this viewer uses CONUS
-coverage. It limits downloads to CONUS and selected surface
+The deployment workflow requests recent GFS, HRRR, RAP 13 km, RAP North America
+32 km, RRFS CONUS 3 km, and RTMA CONUS 2.5 km cycles.
+RRFS uses six-hour cycles; RAP and RTMA use hourly cycles. RTMA is labeled as an
+observation and publishes the latest available analysis snapshot, not forecast
+hours. URMA remains available through the WFAS source and daily summaries.
+NAM CONUS Nest remains configured for compatibility but is
+not advertised by the current NOMADS listing and may remain unavailable.
+Alaska, Hawaii, Guam, and Puerto Rico regional grids are not included because
+this viewer uses CONUS coverage. Downloads select surface
 fire-weather attributes: 2 m temperature and relative humidity, 10 m U/V wind,
 surface gust, accumulated precipitation, total cloud cover, and surface CAPE.
 Only fields returned by a model are shown. The build reduces these fields to a
@@ -144,11 +147,13 @@ one-degree browser grid and publishes static JSON assets. This keeps GitHub Page
 independent of runtime NOMADS CORS behavior and avoids shipping full GRIB2 files to
 browsers.
 
-If a NAM or HiResW GRIB filter fails, the workflow uses that product's NOMADS
-`.idx` inventory and HTTP byte ranges to fetch only the selected surface fields
-from its published GRIB file. These fallback fields cover the source domain and
-are cropped to CONUS during reduction. Servers that ignore byte ranges are
-rejected rather than downloading a full forecast file.
+Products with a working NOMADS GRIB filter are subset to CONUS by the server.
+RRFS has no advertised GRIB filter, and the RTMA filter currently fails for the
+published file names. The workflow uses their NOMADS `.idx` inventories and
+HTTP byte ranges to fetch only selected surface fields from the
+published GRIB files. These fields cover the source domain and are cropped to
+CONUS during reduction. Servers that ignore byte ranges are rejected rather than
+downloading a full forecast file.
 
 The workflow caches the last successful dataset for each NOMADS model. If one
 model's refresh is temporarily unavailable, its cached layers and assets are

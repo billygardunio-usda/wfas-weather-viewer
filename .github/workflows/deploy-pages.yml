@@ -17,23 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Inspect regional NOMADS inventories
-        run: |
-          python - <<'PY'
-          import urllib.request
-          for url in [
-              "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod/rrfs.20261202/12/",
-              "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rtma/prod/rtma2p5.20261202/",
-              "https://nomads.ncep.noaa.gov/pub/data/nccf/com/urma/prod/urma2p5.20261202/",
-              "https://nomads.ncep.noaa.gov/cgi-bin/filter_rap32.pl",
-          ]:
-              print(f"\nINVENTORY {url}", flush=True)
-              try:
-                  with urllib.request.urlopen(url, timeout=30) as response:
-                      print(response.read(80000).decode(), flush=True)
-              except Exception as error:
-                  print(error, flush=True)
-          PY
       - uses: actions/setup-node@v4
         with:
           node-version: 24

@@ -50,7 +50,7 @@ MODELS = [
         "filter": "filter_rap32.pl",
         "cycleHours": 1,
         "forecastHours": range(0, 19, 3),
-        "file": lambda cycle, hour: f"rap.t{cycle:%H}z.awp236pgrbf{hour:02d}.grib2",
+        "file": lambda cycle, hour: f"rap.t{cycle:%H}z.awip32f{hour:02d}.grib2",
         "directory": lambda cycle: f"/rap.{cycle:%Y%m%d}",
     },
     {
@@ -74,22 +74,12 @@ MODELS = [
     {
         "id": "nomads-rtma",
         "label": "RTMA CONUS 2.5 km",
-        "filter": "filter_rtma2p5.pl",
+        "product": "rtma",
         "kind": "Observation",
         "cycleHours": 1,
         "forecastHours": [0],
         "file": lambda cycle, hour: f"rtma2p5.t{cycle:%H}z.2dvaranl_ndfd.grb2_wexp",
         "directory": lambda cycle: f"/rtma2p5.{cycle:%Y%m%d}",
-    },
-    {
-        "id": "nomads-urma",
-        "label": "URMA CONUS 2.5 km",
-        "product": "urma",
-        "kind": "Observation",
-        "cycleHours": 1,
-        "forecastHours": [0],
-        "file": lambda cycle, hour: f"urma2p5.t{cycle:%H}z.2dvaranl_ndfd.grb2_wexp",
-        "directory": lambda cycle: f"/urma2p5.{cycle:%Y%m%d}",
     },
 ]
 
@@ -164,18 +154,18 @@ def download(url, destination):
 def selected_grib_ranges(index):
     entries = []
     levels = {
-        "UGRD": "10 m above ground", "VGRD": "10 m above ground",
-        "TMP": "2 m above ground", "RH": "2 m above ground",
-        "GUST": "surface", "APCP": "surface", "CAPE": "surface",
-        "TCDC": "entire atmosphere",
+        "UGRD": {"10 m above ground"}, "VGRD": {"10 m above ground"},
+        "TMP": {"2 m above ground"}, "RH": {"2 m above ground"},
+        "GUST": {"surface", "10 m above ground"}, "APCP": {"surface"}, "CAPE": {"surface"},
+        "TCDC": {"entire atmosphere", "surface"},
     }
     for line in index.splitlines():
         parts = line.split(":")
         if len(parts) < 6:
             raise RuntimeError("NOMADS returned an invalid GRIB index.")
-        expected_level = levels.get(parts[3])
-        selected = expected_level is not None and (
-            parts[4] == expected_level or
+        expected_levels = levels.get(parts[3])
+        selected = expected_levels is not None and (
+            parts[4] in expected_levels or
             (parts[3] == "TCDC" and parts[4].startswith("entire atmosphere "))
         )
         entries.append((int(parts[1]), selected))
