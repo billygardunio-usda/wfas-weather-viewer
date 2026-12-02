@@ -2,7 +2,6 @@
 import json
 import math
 import tempfile
-import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -46,54 +45,51 @@ MODELS = [
         "directory": lambda cycle: f"/rap.{cycle:%Y%m%d}",
     },
     {
-        "id": "nomads-nam",
-        "label": "NAM CONUS 12 km",
-        "filter": "filter_nam.pl",
-        "product": "nam",
-        "cycleHours": 6,
-        "forecastHours": range(0, 25, 3),
-        "file": lambda cycle, hour: f"nam.t{cycle:%H}z.awphys{hour:02d}.tm00.grib2",
-        "directory": lambda cycle: f"/nam.{cycle:%Y%m%d}",
+        "id": "nomads-rap32",
+        "label": "RAP North America 32 km",
+        "filter": "filter_rap32.pl",
+        "cycleHours": 1,
+        "forecastHours": range(0, 19, 3),
+        "file": lambda cycle, hour: f"rap.t{cycle:%H}z.awp236pgrbf{hour:02d}.grib2",
+        "directory": lambda cycle: f"/rap.{cycle:%Y%m%d}",
     },
     {
-        "id": "nomads-nam-na",
-        "label": "NAM North America 32 km",
-        "filter": "filter_nam_na.pl",
-        "product": "nam",
+        "id": "nomads-rrfs",
+        "label": "RRFS CONUS 3 km",
+        "product": "rrfs",
         "cycleHours": 6,
         "forecastHours": range(0, 25, 3),
-        "file": lambda cycle, hour: f"nam.t{cycle:%H}z.awip32{hour:02d}.tm00.grib2",
-        "directory": lambda cycle: f"/nam.{cycle:%Y%m%d}",
+        "file": lambda cycle, hour: f"rrfs.t{cycle:%H}z.2dfld.3km.f{hour:03d}.conus.grib2",
+        "directory": lambda cycle: f"/rrfs.{cycle:%Y%m%d}/{cycle:%H}",
     },
     {
         "id": "nomads-nam-nest",
         "label": "NAM CONUS Nest 3 km",
         "filter": "filter_nam_conusnest.pl",
-        "product": "nam",
         "cycleHours": 6,
         "forecastHours": range(0, 25, 3),
         "file": lambda cycle, hour: f"nam.t{cycle:%H}z.conusnest.hiresf{hour:02d}.tm00.grib2",
         "directory": lambda cycle: f"/nam.{cycle:%Y%m%d}",
     },
     {
-        "id": "nomads-hiresw-arw",
-        "label": "HiResW ARW CONUS 5 km",
-        "filter": "filter_hiresconus.pl",
-        "product": "hiresw",
-        "cycleHours": 12,
-        "forecastHours": range(0, 25, 3),
-        "file": lambda cycle, hour: f"hiresw.t{cycle:%H}z.arw_5km.f{hour:02d}.conus.grib2",
-        "directory": lambda cycle: f"/hiresw.{cycle:%Y%m%d}",
+        "id": "nomads-rtma",
+        "label": "RTMA CONUS 2.5 km",
+        "filter": "filter_rtma2p5.pl",
+        "kind": "Observation",
+        "cycleHours": 1,
+        "forecastHours": [0],
+        "file": lambda cycle, hour: f"rtma2p5.t{cycle:%H}z.2dvaranl_ndfd.grb2_wexp",
+        "directory": lambda cycle: f"/rtma2p5.{cycle:%Y%m%d}",
     },
     {
-        "id": "nomads-hiresw-fv3",
-        "label": "HiResW FV3 CONUS 5 km",
-        "filter": "filter_hiresconus.pl",
-        "product": "hiresw",
-        "cycleHours": 12,
-        "forecastHours": range(0, 25, 3),
-        "file": lambda cycle, hour: f"hiresw.t{cycle:%H}z.fv3_5km.f{hour:02d}.conus.grib2",
-        "directory": lambda cycle: f"/hiresw.{cycle:%Y%m%d}",
+        "id": "nomads-urma",
+        "label": "URMA CONUS 2.5 km",
+        "product": "urma",
+        "kind": "Observation",
+        "cycleHours": 1,
+        "forecastHours": [0],
+        "file": lambda cycle, hour: f"urma2p5.t{cycle:%H}z.2dvaranl_ndfd.grb2_wexp",
+        "directory": lambda cycle: f"/urma2p5.{cycle:%Y%m%d}",
     },
 ]
 
@@ -216,12 +212,9 @@ def download_indexed_grib(model, cycle, forecast_hour, destination):
 
 
 def download_forecast(model, cycle, forecast_hour, destination):
-    try:
+    if "filter" in model:
         download(filtered_url(model, cycle, forecast_hour), destination)
-    except (urllib.error.HTTPError, RuntimeError) as error:
-        if "product" not in model:
-            raise
-        print(f"{model['label']} filter failed ({error}); trying indexed NOMADS GRIB fields.")
+    else:
         download_indexed_grib(model, cycle, forecast_hour, destination)
 
 
@@ -292,7 +285,7 @@ def layer_catalog(model, assets, fields):
         "source": "nomads",
         "model": model["id"],
         "modelLabel": model["label"],
-        "modelKind": "Forecast",
+        "modelKind": model.get("kind", "Forecast"),
         "times": list(assets),
         "assets": assets,
         "extent": list(BOUNDS),
@@ -349,7 +342,7 @@ def sync_model(model, now):
         (OUTPUT_DIRECTORY / asset_name).write_text(json.dumps(payload, separators=(",", ":")) + "\n")
         print(f"Wrote {asset_name}")
     return {
-        "model": {"id": model["id"], "label": model["label"], "kind": "Forecast", "available": True},
+        "model": {"id": model["id"], "label": model["label"], "kind": model.get("kind", "Forecast"), "available": True},
         "layers": layer_catalog(model, assets, fields),
         "assets": {Path(asset).name for asset in assets.values()},
     }
@@ -365,7 +358,7 @@ def cached_model(model, catalog, error):
         print(f"No complete cached dataset for {model['label']}: {error}")
     return {
         "model": {
-            "id": model["id"], "label": model["label"], "kind": "Forecast",
+            "id": model["id"], "label": model["label"], "kind": model.get("kind", "Forecast"),
             "available": available, "cached": available, "error": str(error),
         },
         "layers": layers if available else [],

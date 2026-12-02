@@ -22,10 +22,10 @@ jobs:
           python - <<'PY'
           import urllib.request
           for url in [
-              "https://nomads.ncep.noaa.gov/",
-              "https://nomads.ncep.noaa.gov/pub/data/nccf/com/nam/prod/",
-              "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hiresw/prod/",
-              "https://noaa-nam-pds.s3.amazonaws.com/?list-type=2&max-keys=8&prefix=nam.20261202/",
+              "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod/rrfs.20261202/12/",
+              "https://nomads.ncep.noaa.gov/pub/data/nccf/com/rtma/prod/rtma2p5.20261202/",
+              "https://nomads.ncep.noaa.gov/pub/data/nccf/com/urma/prod/urma2p5.20261202/",
+              "https://nomads.ncep.noaa.gov/cgi-bin/filter_rap32.pl",
           ]:
               print(f"\nINVENTORY {url}", flush=True)
               try:
