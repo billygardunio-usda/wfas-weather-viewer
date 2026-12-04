@@ -123,6 +123,20 @@ are percentile or classified products where indicated by WFAS; they should not b
 interpreted as raw BI or ERC values unless the layer title explicitly says so.
 Time-enabled fire-danger products open on the advertised default, which WFAS
 currently publishes as Day 0 (today), followed by Days 1–6.
+When available, the time-enabled **ERC Percentiles** and **BI Percentiles**
+forecasts replace the static `7Band` and ERC Day 0 aliases in the variable menu.
+“7 Band” describes a multiband raster, not an advertised WMS time dimension;
+if only a static fallback is available, the menu explicitly labels it as static.
+
+Add multiple variables to **Active layers** to step or play them together.
+The shared timeline contains the union of their published timestamps. Daily
+fire-danger products and daily URMA summaries remain available throughout their
+valid UTC date; hourly products are visible only at their exact advertised times.
+Each layer card and map-value result shows the product timestamp actually used.
+The WMS request for a daily product uses its advertised timestamp, not an
+unsupported hourly timestamp. Layers outside their time coverage are marked
+**No data at this time**, not carried forward as if they were current. Open map
+values refresh when the timeline changes, including after a static grid loads.
 
 This deployment assumes the WFAS WMS and `GetFeatureInfo` endpoints remain publicly
 accessible without credentials. GitHub Pages contains no backend, secrets, or access
@@ -142,7 +156,9 @@ Alaska, Hawaii, Guam, and Puerto Rico regional grids are not included because
 this viewer uses CONUS coverage. Downloads select surface
 fire-weather attributes: 2 m temperature and relative humidity, 10 m U/V wind,
 surface gust, accumulated precipitation, total cloud cover, and surface CAPE.
-Only fields returned by a model are shown. The build reduces these fields to a
+Only fields returned by a model are shown, and each variable advertises only the
+forecast hours with nonempty data for that variable (for example, precipitation
+may start after forecast hour zero). The build reduces these fields to a
 one-degree browser grid and publishes static JSON assets. This keeps GitHub Pages
 independent of runtime NOMADS CORS behavior and avoids shipping full GRIB2 files to
 browsers.
@@ -169,6 +185,25 @@ Animated particles show wind flow while the shaded layer shows speed. Particle
 animation is an interpretive display; source values remain available through map
 inspection. Forecasts are sampled at three-hour intervals with shorter ranges for
 rapid-refresh regional models so scheduled builds and Pages storage remain bounded.
+
+## Live layer audit
+
+The **Deploy GitHub Pages** manual action has an optional **audit_layers** input.
+It checks every published WFAS layer at its first/default/last advertised times
+(all seven dates for daily fire-danger products) with real CONUS GetMap requests.
+Wind-speed requests cover shaded speed, direction arrows, and isotachs using the
+same styles as the viewer. Non-PNG responses and fully transparent maps are
+reported as failures. It also
+checks every published NOMADS and daily URMA layer/asset combination for matching
+timestamps, grid dimensions, and nonempty fields. Results are retained in the
+**layer-audit** Actions artifact. Upstream missing maps fail the audit explicitly;
+this is an availability check, not a meteorological quality certification.
+
+With refreshed local catalogs and grids, run the same check using:
+
+```powershell
+python scripts/audit_layers.py --output layer-audit.json
+```
 
 ## Daily URMA summaries
 
@@ -204,5 +239,8 @@ The app does not retain source WFAS weather rasters. It reads WMS capabilities d
 each build and requests visible tiles directly from WFAS. NOMADS and derived URMA
 grids are retained only as reduced static JSON. Layers must intersect CONUS
 (`-125, 24, -66, 50`). Models and dates appear or disappear as upstream services
-change. WFAS catalog history is limited to five prior UTC calendar days while all
-advertised future times remain available.
+change. WFAS catalog history is limited to five prior UTC calendar days. Advertised
+future times remain available up to 366 days ahead, accommodating seasonal
+products while rejecting obvious upstream date errors such as year 7026.
+Invalid dates are logged during catalog refresh. Layers with no retained valid
+dates are marked unavailable rather than treated as timeless maps.

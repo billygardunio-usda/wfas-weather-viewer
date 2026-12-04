@@ -2,7 +2,7 @@ import unittest
 
 import numpy
 
-from scripts.sync_urma_daily import available_dates, circular_median, derive_fields, normalize_values
+from scripts.sync_urma_daily import available_dates, build_catalog, circular_median, derive_fields, normalize_values
 
 
 class UrmaDailyTests(unittest.TestCase):
@@ -34,6 +34,20 @@ class UrmaDailyTests(unittest.TestCase):
     def test_converts_wcs_temperature_and_precipitation_units(self):
         self.assertAlmostEqual(float(normalize_values("temperature", numpy.array([[273.15]]))[0, 0]), 32, places=3)
         self.assertAlmostEqual(float(normalize_values("precipitation", numpy.array([[25.4]]))[0, 0]), 1, places=3)
+
+    def test_daily_catalog_fields_match_derived_payload_for_every_layer(self):
+        stacks = {
+            field: [numpy.array([[1.0]])]
+            for field in ["temperature", "relativeHumidity", "windSpeed", "windDirection", "precipitation"]
+        }
+        fields = derive_fields(stacks)
+        timestamp = "2026-11-03T00:00:00.000Z"
+        catalog = build_catalog({timestamp: "./urma-daily/test.json"}, timestamp)
+        for layer in catalog["layers"]:
+            with self.subTest(layer=layer["id"]):
+                self.assertIn(layer["field"], fields)
+                self.assertEqual(layer["times"], [timestamp])
+                self.assertEqual(layer["timeGranularity"], "day")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: '17 9 * * *'
   workflow_dispatch:
+    inputs:
+      audit_layers:
+        description: Check live WFAS maps and every published static grid
+        type: boolean
+        default: false
 permissions:
   contents: read
   pages: write
@@ -48,6 +53,14 @@ jobs:
       - name: Refresh URMA daily summaries
         continue-on-error: true
         run: python scripts/sync_urma_daily.py
+      - name: Audit live layers and timestamps
+        if: inputs.audit_layers
+        run: python scripts/audit_layers.py --output '${{ runner.temp }}/layer-audit.json'
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.audit_layers
+        with:
+          name: layer-audit
+          path: ${{ runner.temp }}/layer-audit.json
       - run: npm exec vite build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

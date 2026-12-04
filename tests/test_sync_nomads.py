@@ -152,8 +152,8 @@ class NomadsSyncTests(unittest.TestCase):
     def test_failed_model_retains_cache_while_other_models_refresh(self):
         stale, fresh, unavailable = MODELS[:3]
         timestamp = "2026-11-02T12:00:00.000Z"
-        cached_layers = layer_catalog(stale, {timestamp: "./nomads/cached.json"}, {"temperature"})
-        fresh_layers = layer_catalog(fresh, {timestamp: "./nomads/fresh.json"}, {"temperature"})
+        cached_layers = layer_catalog(stale, {timestamp: "./nomads/cached.json"}, {timestamp: {"temperature"}})
+        fresh_layers = layer_catalog(fresh, {timestamp: "./nomads/fresh.json"}, {timestamp: {"temperature"}})
         refreshed = {
             "model": {"id": fresh["id"], "label": fresh["label"], "kind": "Forecast", "available": True},
             "layers": fresh_layers, "assets": {"fresh.json"},
@@ -179,13 +179,28 @@ class NomadsSyncTests(unittest.TestCase):
 
     def test_incomplete_cached_assets_are_not_advertised(self):
         model = MODELS[0]
-        layers = layer_catalog(model, {"2026-11-02T12:00:00.000Z": "./nomads/missing.json"}, {"temperature"})
+        timestamp = "2026-11-02T12:00:00.000Z"
+        layers = layer_catalog(model, {timestamp: "./nomads/missing.json"}, {timestamp: {"temperature"}})
         with tempfile.TemporaryDirectory() as directory, \
                 patch("scripts.sync_nomads.OUTPUT_DIRECTORY", Path(directory)):
             result = cached_model(model, {"layers": layers}, RuntimeError("offline"))
             self.assertFalse(result["model"]["available"])
             self.assertEqual(result["layers"], [])
             self.assertEqual(result["assets"], set())
+
+    def test_layers_advertise_only_forecast_hours_with_their_fields(self):
+        first, later = "2026-11-03T12:00:00.000Z", "2026-11-03T15:00:00.000Z"
+        assets = {first: "./nomads/first.json", later: "./nomads/later.json"}
+        layers = layer_catalog(MODELS[0], assets, {
+            first: {"u", "temperature"},
+            later: {"u", "v", "temperature", "precipitation"},
+        })
+        by_variable = {layer["variable"]: layer for layer in layers}
+        self.assertEqual(by_variable["temperature_2m"]["times"], [first, later])
+        self.assertEqual(by_variable["wind_10m"]["times"], [later])
+        self.assertEqual(by_variable["precipitation"]["times"], [later])
+        self.assertEqual(by_variable["precipitation"]["assets"], {later: assets[later]})
+        self.assertNotIn("cloud_cover", by_variable)
 
     def test_decode_failure_does_not_overwrite_cached_assets(self):
         cycle = datetime(2026, 11, 3, 12, tzinfo=timezone.utc)
