@@ -270,29 +270,34 @@ def available_fields(asset_payloads):
     }
 
 
-def layer_catalog(model, assets, fields):
+def layer_catalog(model, assets, fields_by_time):
     common = {
         "source": "nomads",
         "model": model["id"],
         "modelLabel": model["label"],
         "modelKind": model.get("kind", "Forecast"),
-        "times": list(assets),
-        "assets": assets,
         "extent": list(BOUNDS),
         "projections": ["EPSG:4326"],
     }
-    return [
-        {
+    layers = []
+    for definition in LAYER_DEFINITIONS:
+        layer_assets = {
+            timestamp: asset for timestamp, asset in assets.items()
+            if definition["fields"] <= fields_by_time[timestamp]
+        }
+        if not layer_assets:
+            continue
+        layers.append({
             **common,
+            "times": list(layer_assets),
+            "assets": layer_assets,
             "id": f"{model['id']}:{definition['suffix']}",
             "title": definition["title"],
             "variable": definition["variable"],
             "units": definition["units"],
             "visualization": definition["visualization"],
-        }
-        for definition in LAYER_DEFINITIONS
-        if definition["fields"] <= fields
-    ]
+        })
+    return layers
 
 
 def sync_model(model, now):
@@ -326,14 +331,17 @@ def sync_model(model, now):
             }
             assets[timestamp] = f"./nomads/{asset_name}"
             payloads.append(payload)
-    fields = available_fields(payloads)
+    fields_by_time = {
+        timestamp: available_fields([payload])
+        for timestamp, payload in zip(assets, payloads)
+    }
     for asset, payload in zip(assets.values(), payloads):
         asset_name = Path(asset).name
         (OUTPUT_DIRECTORY / asset_name).write_text(json.dumps(payload, separators=(",", ":")) + "\n")
         print(f"Wrote {asset_name}")
     return {
         "model": {"id": model["id"], "label": model["label"], "kind": model.get("kind", "Forecast"), "available": True},
-        "layers": layer_catalog(model, assets, fields),
+        "layers": layer_catalog(model, assets, fields_by_time),
         "assets": {Path(asset).name for asset in assets.values()},
     }
 

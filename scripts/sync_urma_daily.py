@@ -163,6 +163,7 @@ def build_catalog(assets, generated_at):
                 "id": f"urma-daily:{variable}",
                 "title": title,
                 "variable": variable,
+                "field": variable,
                 "visualization": visualization,
                 "units": units,
             }
