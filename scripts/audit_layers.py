@@ -15,6 +15,8 @@ PUBLIC = Path(__file__).resolve().parents[1] / "public"
 
 
 def audit_wms(layer, timestamp, presentation):
+    if layer.get("timeUnavailable"):
+        raise RuntimeError("No valid advertised timestamps remain for this time-enabled layer.")
     params = {
         "SERVICE": "WMS", "VERSION": "1.1.1", "REQUEST": "GetMap",
         "LAYERS": layer["id"], "STYLES": "", "SRS": "EPSG:4326",

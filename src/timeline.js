@@ -16,7 +16,7 @@ export function resolveLayerTime(layer, timestamp) {
 }
 
 export function layerHasTime(layer, timestamp) {
-  return layer.times.length === 0 || resolveLayerTime(layer, timestamp) !== null;
+  return !layer.timeUnavailable && (layer.times.length === 0 || resolveLayerTime(layer, timestamp) !== null);
 }
 
 export function classifyTimestamp(timestamp, now = new Date()) {

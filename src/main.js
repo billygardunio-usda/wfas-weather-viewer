@@ -91,8 +91,8 @@ function renderModels(){
   modelSelect.disabled=!available.length;modelSelect.value=available[0]?.id??'';renderVariables(modelSelect.value);
 }
 function renderVariables(modelId){
-  const layers=catalog.layers.filter((layer)=>layer.model===modelId); variableSelect.innerHTML=layers.map((layer)=>`<option value="${escapeHtml(layer.id)}">${escapeHtml(layer.title)}</option>`).join('');
-  variableSelect.disabled=!layers.length; addButton.disabled=!layers.length; updateWindMode(); updateModelStatus(modelId);
+  const layers=catalog.layers.filter((layer)=>layer.model===modelId),available=layers.filter((layer)=>!layer.timeUnavailable); variableSelect.innerHTML=layers.map((layer)=>`<option value="${escapeHtml(layer.id)}" ${layer.timeUnavailable?'disabled':''}>${escapeHtml(layer.title)}${layer.timeUnavailable?' - no valid times':''}</option>`).join('');
+  variableSelect.value=available[0]?.id??'';variableSelect.disabled=!available.length; addButton.disabled=!available.length; updateWindMode(); updateModelStatus(modelId);
 }
 function updateWindMode(){const layer=catalog?.layers.find((item)=>item.id===variableSelect.value);windModeControl.hidden=!(layer?.source==='wfas'&&isWindSpeed(layer));}
 function syncOrder(){activeLayers.forEach(({layer},index)=>layer.setZIndex(100-index));}
@@ -151,7 +151,7 @@ function rebuildTimeline({preferFuture=false,preferTimestamp=null}={}){
 }
 
 function addWeatherLayer(metadata,windMode='shaded'){
-  if(!metadata||activeLayers.some((entry)=>entry.metadata.id===metadata.id))return;
+  if(!metadata||metadata.timeUnavailable||activeLayers.some((entry)=>entry.metadata.id===metadata.id))return;
   const presentation=metadata.source==='nomads'&&metadata.visualization==='wind-particles'?{mode:'animated',label:'Animated particles'}:getWindPresentation(metadata,windMode);
   let layer;
   if(metadata.source!=='wfas')layer=createNomadsLayer(metadata);

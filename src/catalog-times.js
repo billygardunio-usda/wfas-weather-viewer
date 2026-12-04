@@ -9,14 +9,19 @@ export function recentTimeCutoff(now = new Date(), pastDays = 5) {
 
 export function trimLayerTimes(layer, now = new Date(), pastDays = 5) {
   const cutoff = recentTimeCutoff(now, pastDays);
+  const forecastLimit = new Date(now.valueOf() + 366 * DAY_MS);
   const times = layer.times.filter((time) => {
     const timestamp = new Date(time);
-    return Number.isNaN(timestamp.valueOf()) || timestamp >= cutoff;
+    if (Number.isNaN(timestamp.valueOf()) || timestamp > forecastLimit) {
+      console.warn(`Ignoring invalid WFAS forecast timestamp for ${layer.id}: ${time}`);
+      return false;
+    }
+    return timestamp >= cutoff;
   });
   const defaultTime = times.some((time) => new Date(time).valueOf() === new Date(layer.defaultTime).valueOf())
     ? layer.defaultTime
     : times[0] ?? null;
-  return { ...layer, times, defaultTime };
+  return { ...layer, times, defaultTime, timeUnavailable: layer.times.length > 0 && times.length === 0 };
 }
 
 export function trimCatalogTimes(catalog, now = new Date(), pastDays = 5) {

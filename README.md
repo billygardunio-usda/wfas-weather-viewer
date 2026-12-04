@@ -239,5 +239,8 @@ The app does not retain source WFAS weather rasters. It reads WMS capabilities d
 each build and requests visible tiles directly from WFAS. NOMADS and derived URMA
 grids are retained only as reduced static JSON. Layers must intersect CONUS
 (`-125, 24, -66, 50`). Models and dates appear or disappear as upstream services
-change. WFAS catalog history is limited to five prior UTC calendar days while all
-advertised future times remain available.
+change. WFAS catalog history is limited to five prior UTC calendar days. Advertised
+future times remain available up to 366 days ahead, accommodating seasonal
+products while rejecting obvious upstream date errors such as year 7026.
+Invalid dates are logged during catalog refresh. Layers with no retained valid
+dates are marked unavailable rather than treated as timeless maps.
